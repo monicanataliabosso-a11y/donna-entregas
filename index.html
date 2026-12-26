@@ -165,6 +165,9 @@ h1{font-size:30px}
 
 <main class="w">
   <section class="next" id="next"></section>
+  <section id="gpsS"><div class="gps" style="margin:0"><span class="dot" id="gpsD"></span><span id="gpsT" role="status"></span></div>
+    <div class="row"><button type="button" id="gpsB"></button><button type="button" id="gpsR" hidden>Refazer a rota daqui</button></div></section>
+
   <section id="mapS" class="mapc" hidden>
     <div id="mapW"><div id="map" role="region" aria-label="Mapa com as paradas numeradas"></div><div id="aim"></div>
       <div class="legend"><span><i class="lg hm">⌂</i>Pizzaria</span><span><i class="lg" style="background:#b3261e;border-radius:4px"></i>Esta saída</span><span><i class="lg" style="background:#6b7280;border-radius:4px"></i>Próxima saída</span></div>
@@ -177,8 +180,8 @@ h1{font-size:30px}
   <section id="homeS">
     <div class="hmini" id="homeMini" hidden><span class="hic">⌂</span><div style="flex:1"><div class="lbl">Saída: pizzaria</div><div class="t" id="homeT"></div></div><button class="sm" type="button" id="hEd">Mudar</button></div>
     <div id="homeF">
-      <h2>Saída: a pizzaria</h2>
-      <p class="sub">A rota sempre começa daqui. Preencha só uma vez.</p>
+      <h2>Endereço da pizzaria (opcional)</h2>
+      <p class="sub">Serve pra contar a volta. Preencha só uma vez.</p>
       <label for="hR">Rua</label>
       <input id="hR" autocomplete="off" placeholder="Nome da rua">
       <div class="row" style="margin-top:0">
@@ -260,7 +263,7 @@ h1{font-size:30px}
   <section>
     <h2>Fim do dia</h2>
     <div id="dia" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:6px 0 4px"></div>
-    <p class="note" style="margin-top:0">Km = caminho pelas ruas entre as entregas (estimativa, sem GPS), com a volta pra pizzaria.</p>
+    <p class="note" style="margin-top:0">Km = caminho pelas ruas entre as entregas (estimativa), com a volta pra pizzaria.</p>
     <div class="row">
       <button class="dk" id="copy">Copiar resumo pro WhatsApp</button>
       <button class="no" id="clr">Fechar o dia</button>
@@ -271,7 +274,7 @@ h1{font-size:30px}
     </details>
     <details class="fold"><summary>Taxa por entrega</summary><label for="tx">Valor (R$)</label><input id="tx" inputmode="decimal" placeholder="Ex.: 5,00"></details>
     <details class="fold" id="histD"><summary>Dias anteriores</summary><div id="hist"></div></details>
-    <p class="note">Os pedidos ficam salvos só neste celular. Pra aparecer em outro, use o botão "Mandar".</p>
+    <p class="note">Os pedidos ficam salvos só neste celular.</p>
   </section>
 </main>
 <div id="cv" hidden role="dialog" aria-label="Câmera da comanda">
@@ -319,16 +322,20 @@ const vDe=s=>s.v||1;
 const pendentes=()=>S.stops.filter(s=>s.status==='pendente');
 const vAtual=()=>pendentes().reduce((m,s)=>Math.min(m,vDe(s)),Infinity);
 let RT={ord:null,home:'',pn:0,km:{},prev:{},geo:{},busy:false,fail:0};
-const homeKey=()=>S.home?S.home.lat.toFixed(5)+','+S.home.lon.toFixed(5):'';
+/* de onde a rota começa: a posição dele (guardada a cada entrega, pra ordem não ficar pulando no caminho) ou a pizzaria */
+let org=null;
+const origem=()=>S.gps&&org||S.home;
+const marcaOrg=()=>{if(S.gps&&me){org={lat:me.lat,lon:me.lon};RT.fail=0}};
+const homeKey=()=>{const o=origem();return o?o.lat.toFixed(5)+','+o.lon.toFixed(5):''};
 const rtVale=l=>RT.ord&&RT.home===homeKey()&&RT.pn===(S.pn||0)&&l.every(s=>RT.ord.includes(s.id));
 /* melhor ordem pelas ruas (TomTom), só da saída atual */
 async function roadRoute(){
-  const ini=S.home;if(!ini||RT.busy||RT.fail>2)return;
+  const ini=origem();if(!ini||RT.busy||RT.fail>2)return;
   const v=vAtual(),g=order().filter(s=>vDe(s)===v&&s.lat!=null).slice(0,140);
   if(!g.length||rtVale(g))return;
   RT.busy=true;const pn=S.pn||0,hk=homeKey(),livre=g.length>1&&!g.some(s=>s.pri);
   try{
-    const pts=[ini,...g,ini].map(x=>x.lat.toFixed(6)+','+x.lon.toFixed(6)).join(':');
+    const pts=[ini,...g,S.home||ini].map(x=>x.lat.toFixed(6)+','+x.lon.toFixed(6)).join(':');
     const r=await fetch('https://api.tomtom.com/routing/1/calculateRoute/'+pts+'/json?key='+TKEY+'&travelMode=car&routeType=fastest'+(livre?'&computeBestOrder=true':''));
     if(!r.ok)throw 0;const j=await r.json();
     let sq=g;if(j.optimizedWaypoints){sq=[];j.optimizedWaypoints.forEach(w=>sq[w.optimizedIndex]=g[w.providedIndex])}
@@ -342,9 +349,9 @@ function order(){
   vs.forEach((v,k)=>{
     const l=p.filter(s=>vDe(s)===v),pr=l.filter(s=>s.pri).sort((a,b)=>b.pri-a.pri),g=l.filter(s=>!s.pri&&s.lat!=null),sem=l.filter(s=>!s.pri&&s.lat==null);
     const ub=pr.filter(s=>s.lat!=null).pop();
-    let r=g.length?heurOrder(g,ub||S.home):[];
+    let r=g.length?heurOrder(g,ub||(k?S.home:null)||origem()):[];
     const cg=[...pr.filter(s=>s.lat!=null),...r];
-    if(!k&&cg.length){if(rtVale(cg))r=r.slice().sort((a,b)=>RT.ord.indexOf(a.id)-RT.ord.indexOf(b.id));else if(S.home&&!RT.busy)setTimeout(roadRoute,0)}
+    if(!k&&cg.length){if(rtVale(cg))r=r.slice().sort((a,b)=>RT.ord.indexOf(a.id)-RT.ord.indexOf(b.id));else if(origem()&&!RT.busy)setTimeout(roadRoute,0)}
     out.push(...pr,...r,...sem);
   });
   out.forEach((s,i)=>s._n=i+1);
@@ -449,8 +456,8 @@ function render(){
   $('pn').textContent=tot?`${done}/${tot}`:'';$('pb').style.width=tot?(done/tot*100)+'%':'0';
   showDay();
   const ord=order(),nx=ord[0],va=vAtual();
-  if(!tot)$('next').innerHTML='<div class="empty"><div class="big">Nenhum pedido na rota</div><div class="sub">Digite o endereço abaixo ou abra o link que chegou no WhatsApp.</div></div>';
-  else if(!nx)$('next').innerHTML=`<div class="empty"><div class="big">Tudo entregue</div><div class="sub">${ok} entregues de ${tot}.</div></div>`;
+  if(!tot)$('next').innerHTML='<div class="empty"><div class="big">Nenhum pedido na rota</div><div class="sub">Ponha os endereços e o aplicativo faz a rota.</div></div><button type="button" class="y" data-novo style="width:100%">+ Pôr pedido</button>';
+  else if(!nx)$('next').innerHTML=`<div class="empty"><div class="big">Tudo entregue</div><div class="sub">${ok} entregues de ${tot}.</div></div><button type="button" class="y" data-novo style="width:100%">+ Pôr pedido</button>`;
   else $('next').innerHTML=`<span class="tag">Próxima entrega</span>
     <div class="addr">${esc(nx.end)}${pk(nx)}</div>
     <div class="sub">${esc([nx.bairro,nx.nome].filter(Boolean).join(' · '))}</div>
@@ -482,7 +489,7 @@ function render(){
     r.href='https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+encodeURIComponent(full(p[p.length-1]))+(way?'&waypoints='+encodeURIComponent(way):'');
     r.textContent=p.length>1?`Próximas ${p.length} no Maps`:'Última no Maps'}
   const meus=pendentes().filter(s=>!s.rec),nv=meus.filter(s=>!s.env).length;
-  $('envS').hidden=!meus.length;$('share').hidden=!nv;$('share').textContent='Mandar pro Vanderson ('+nv+(nv>1?' pedidos':' pedido')+')';$('reenv').hidden=!meus.some(s=>s.env);
+  $('envS').hidden=true;/* pedido dela: ele usa sozinho, sem envio */$('share').hidden=!nv;$('share').textContent='Mandar pro Vanderson ('+nv+(nv>1?' pedidos':' pedido')+')';$('reenv').hidden=!meus.some(s=>s.env);
   drawMap(ord);buscar();
   if(document.activeElement!==$('city'))$('city').value=S.city;
 }
@@ -543,6 +550,7 @@ document.body.addEventListener('click',e=>{
   else if(a==='pri'){s.pri=Date.now();s.v=vAtual();S.pn=(S.pn||0)+1;RT.fail=0;toast('Agora é a próxima entrega')}
   else if(a==='mk'){aimFor(s);return}
   else if(a==='ed'){editId=s.id;$('fe').value=s.end;$('fb').value=s.bairro||'';$('fn').value=s.nome||'';$('ff').value=s.fone||'';$('fo').value=s.obs||'';$('edS').hidden=false;$('edS').scrollIntoView({behavior:'smooth'});return}
+  if(a==='ok'||a==='mot')marcaOrg();
   save();render();
   if(a==='ok'||a==='mot'||a==='pri')scrollTo({top:0,behavior:'smooth'});
 });
@@ -615,6 +623,7 @@ $('q').addEventListener('submit',e=>{
   if(!num){toast('Falta o número da casa');$('qn').focus();return}
   const st={id:uid(),num:nextNum(),status:'pendente',end:rua+', '+(/^s\/?n$/i.test(num)?'SN':num),bairro,nome:$('qm').value.trim(),fone:$('qf').value.trim(),obs:$('qo').value.trim(),v:S.v||1,cep:digits($('qc').value).length===8?digits($('qc').value):''};
   if(pick&&pick.lat!=null){st.rlat=pick.lat;st.rlon=pick.lon}
+  marcaOrg();
   const mg=putStop(st),k=norm(rua),old=S.ruas.find(r=>norm(r.nome)===k);
   if(old){old.bairro=bairro||old.bairro;if(st.rlat!=null){old.lat=st.rlat;old.lon=st.rlon}}
   else S.ruas.unshift({nome:rua,bairro,lat:st.rlat,lon:st.rlon});
@@ -939,6 +948,7 @@ function drawMap(ord){
   const line=[];if(S.home)line.push([S.home.lat,S.home.lon]);else if(me)line.push([me.lat,me.lon]);
   if(S.home)L.marker([S.home.lat,S.home.lon],{zIndexOffset:1500,icon:L.divIcon({className:'',html:'<div class="pin" style="background:#1f9d55">⌂</div>',iconSize:[34,34],iconAnchor:[17,17]})}).bindPopup('<b>Donna Pizza</b> (saída)').addTo(ML);
   const va=vAtual(),cur=pts.filter(s=>vDe(s)===va);
+  line.length=0;{const o=origem();if(o)line.push([o.lat,o.lon])}
   cur.forEach(s=>line.push([s.lat,s.lon]));
   pts.forEach((s,i)=>L.marker([s.lat,s.lon],{zIndexOffset:i?0:1000,icon:L.divIcon({className:'',html:`<div class="pinw${i?'':' nx'}">${badges(s)}</div>`,iconSize:[38,34],iconAnchor:[19,17]})})
     .bindPopup(`<b>${s._n}</b> · ${esc(s.end)}${s.bairro?'<br>'+esc(s.bairro):''}${s.nome?'<br>'+esc(s.nome):''}${s.obs?'<br>'+esc(s.obs):''}`).addTo(ML));
@@ -1052,6 +1062,24 @@ addEventListener('hashchange',receber);
 $('buQ').addEventListener('input',buscar);
 $('buR').addEventListener('click',e=>{const d=e.target.closest('[data-ir]');if(!d)return;buSel=d.dataset.ir;
   document.querySelectorAll('.achou').forEach(x=>x.classList.remove('achou'));const li=document.querySelector('[data-li="'+buSel+'"]');if(li){li.classList.add('achou');$('buQ').blur();li.scrollIntoView({behavior:'smooth',block:'center'})}});
+/* posição dele */
+let gpsW=null;
+function gpsTela(t,erro){$('gpsT').textContent=t;$('gpsD').className='dot'+(erro?' err':me&&S.gps?' on':'');$('gpsB').textContent=S.gps?'Desligar':'Usar minha posição';$('gpsB').classList.toggle('y',!S.gps);$('gpsR').hidden=!(S.gps&&me)}
+function gpsLiga(){
+  if(!navigator.geolocation){S.gps=0;gpsTela('Este navegador não tem GPS',1);return}
+  S.gps=1;save();gpsTela('Procurando a sua posição...');
+  if(gpsW!=null)navigator.geolocation.clearWatch(gpsW);
+  gpsW=navigator.geolocation.watchPosition(p=>{
+    if(p.coords.accuracy>500){if(!me)gpsTela('Sinal fraco: vá pra um lugar aberto');return}
+    const um=!me;me={lat:p.coords.latitude,lon:p.coords.longitude};gpsTela('A rota sai de onde você está');
+    if(um){marcaOrg();lastKey='';render()}else if(MeM)MeM.setLatLng([me.lat,me.lon]);
+  },e=>gpsTela(e.code===1?'Localização bloqueada: toque no cadeado ao lado do endereço do site e permita a Localização':'Sem sinal de GPS. Confira se a localização do celular está ligada',1),{enableHighAccuracy:true,maximumAge:10000,timeout:30000});
+}
+$('gpsB').addEventListener('click',()=>{if(!S.gps){gpsLiga();return}
+  navigator.geolocation.clearWatch(gpsW);gpsW=null;S.gps=0;me=null;org=null;if(MeM){MeM.remove();MeM=null}lastKey='';save();render();gpsTela('A posição está desligada')});
+$('gpsR').addEventListener('click',()=>{marcaOrg();lastKey='';render();toast('Rota refeita de onde você está')});
+document.addEventListener('click',e=>{if(!e.target.closest('[data-novo]'))return;$('q').scrollIntoView({behavior:'smooth'});$('qi').focus({preventScroll:true})});
+if(S.gps)gpsLiga();else gpsTela('Toque pra rota sair de onde você está');
 showHome();receber().then(geocode);
 
 }
